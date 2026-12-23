@@ -1,0 +1,14 @@
+__pycache__/
+.pytest_cache/
+.venv/
+salida/
+harbor/
+
+# Secretos: nunca se suben
+cosign.key
+.env
+Proyecto*.tar.gz
+*.tfvars
+*.tfstate
+*.tfstate.*
+.terraform/

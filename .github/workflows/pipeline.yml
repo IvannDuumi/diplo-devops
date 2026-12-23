@@ -1,0 +1,106 @@
+name: Build, SBOM y firma
+
+# Solo en main: el segundo job corre en una máquina propia y no debe ejecutar código de terceros.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: pipeline
+
+env:
+  VERSION: 1.0.${{ github.run_number }}
+
+jobs:
+  construir:
+    name: Pruebas, build y SBOM (runner de GitHub)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Obtener código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Configurar Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+
+      - name: Instalar dependencias
+        run: pip install --require-hashes -r requirements-dev.txt
+
+      - name: Ejecutar pruebas
+        run: python -m pytest -v
+
+      - name: Preparar Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Construir imagen docker
+        run: scripts/construir.sh
+
+      - name: Generar SBOM
+        run: scripts/sbom.sh
+
+      - name: Validar SBOM
+        run: python scripts/validar_sbom.py salida/sbom.json requirements.txt
+
+      - name: Publicar SBOM de CI
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sbom-ci-${{ env.VERSION }}
+          path: salida/sbom.json
+
+  publicar:
+    name: Publicar, firmar y verificar (runner propio)
+    needs: construir
+    runs-on: self-hosted
+    timeout-minutes: 20
+    steps:
+      - name: Obtener código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Construir imagen de publicación
+        run: scripts/construir.sh
+
+      - name: Generar y validar SBOM de la imagen
+        run: |
+          scripts/sbom.sh
+          python3 scripts/validar_sbom.py salida/sbom.json requirements.txt
+
+      - name: Publicar en Harbor
+        env:
+          HARBOR_USER: ${{ secrets.HARBOR_USER }}
+          HARBOR_PASSWORD: ${{ secrets.HARBOR_PASSWORD }}
+        run: scripts/publicar.sh
+
+      - name: Instalar cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+
+      - name: Firmar imagen y SBOM
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: scripts/firmar.sh
+
+      - name: Verificar firmas
+        run: scripts/verificar.sh
+
+      - name: Rechazar imagen sin firma, SBOM alterado y clave ajena
+        env:
+          HARBOR_USER: ${{ secrets.HARBOR_USER }}
+          HARBOR_PASSWORD: ${{ secrets.HARBOR_PASSWORD }}
+        run: scripts/demo-ataque.sh
+
+      - name: Guardar evidencias
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: evidencias-${{ env.VERSION }}
+          path: salida/
+
+      - name: Cerrar sesión en Harbor
+        if: always()
+        run: docker logout harbor.local
