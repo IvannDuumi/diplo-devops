@@ -9,7 +9,7 @@ from threading import Lock
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-app = FastAPI(title="MiStock 19:49", version=os.getenv("APP_VERSION", "dev"))
+app = FastAPI(title="MiStock 19:52", version=os.getenv("APP_VERSION", "dev"))
 
 productos: dict[str, dict] = {}
 candado = Lock()  # evita que dos ventas simultáneas dejen el stock en negativo
